@@ -1,0 +1,124 @@
+id: io.github.x_vlad_x.Lichen
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: lichen
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --share=network
+  - --socket=pulseaudio
+  - --system-talk-name=net.hadess.SensorProxy
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+  - /mkspecs
+  - /modules
+  - /metatypes
+  - /share/man
+  - '*.a'
+  - '*.la'
+
+modules:
+  # The core needs only QtCore and QtNetwork (built with SKIP_QT_GUI).
+  - name: qtbase
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DQT_BUILD_EXAMPLES=OFF
+      - -DQT_BUILD_TESTS=OFF
+      - -DFEATURE_gui=OFF
+      - -DFEATURE_widgets=OFF
+      - -DFEATURE_dbus=OFF
+      - -DFEATURE_sql=OFF
+      - -DFEATURE_testlib=OFF
+      - -DFEATURE_concurrent=OFF
+      - -DFEATURE_xml=OFF
+      - -DFEATURE_printsupport=OFF
+      - -DFEATURE_openssl_linked=ON
+    cleanup:
+      - /bin
+      - /libexec
+    sources:
+      - type: archive
+        url: https://download.qt.io/official_releases/qt/6.10/6.10.3/submodules/qtbase-everywhere-src-6.10.3.tar.xz
+        sha256: 383dc907816338f0cba72088a524c07458dfc69ce684ca9132fcc4fe91c24b0b
+
+  # Audio output for espeak-ng.
+  - name: pcaudiolib
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+      - --without-alsa
+      - --without-oss
+      - --without-qsa
+      - --without-coreaudio
+    sources:
+      - type: git
+        url: https://github.com/espeak-ng/pcaudiolib.git
+        tag: '1.3'
+        commit: e907571bad7dee296fb56a409a0f7c5a0c57d38a
+
+  # Spawned by gtk-ui/tts.cpp from PATH.
+  - name: espeak-ng
+    buildsystem: autotools
+    no-parallel-make: true
+    config-opts:
+      - --disable-static
+      - --with-pcaudiolib
+      - --without-mbrola
+    cleanup:
+      - /bin/speak-ng
+    sources:
+      - type: git
+        url: https://github.com/espeak-ng/espeak-ng.git
+        tag: 1.52.0
+        commit: 4870adfa25b1a32b4361592f1be8a40337c58d6c
+
+  - name: lichen
+    buildsystem: simple
+    build-options:
+      env:
+        # tools/unix/version.sh cannot count the day's commits in a shallow clone;
+        # record the pinned core's version (tag 2026.09.29-32) explicitly.
+        CORE_QT_VERSION: 2026.09.29-32-b20d1417-Linux
+        CORE_INT_VERSION: '260929'
+    build-commands:
+      - for p in lichen/patches/*.patch; do patch -d organicmaps -p1 --forward < "$p"; done
+      - python3 lichen/tools/prepare_package_assets.py organicmaps build-icons "$PWD/lichen/packaging/flatpak/magick-shim.sh"
+      - >-
+        cmake -S organicmaps -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        -DSKIP_QT_GUI=ON -DBUILD_TESTING=OFF
+        -DOMIM_GTK_APP_DIR="$PWD/lichen/gtk-ui" -DLICHEN_PREPARED_ICONS="$PWD/build-icons"
+        -DCMAKE_INSTALL_PREFIX=/app
+        -DLICHEN_STATIC_COMPILER_RUNTIME=OFF -DLICHEN_PHONE_GLIBC_COMPAT=OFF
+        -DLICHEN_CORE_QT_VERSION="$CORE_QT_VERSION" -DLICHEN_CORE_INT_VERSION="$CORE_INT_VERSION"
+      - cmake --build build --target lichen -j "$FLATPAK_BUILDER_N_JOBS"
+      - cmake --install build --component Lichen --strip
+      # Only useful for the SSH-installed builds.
+      - rm /app/bin/lichen-migrate-launcher
+      - test "$(/app/libexec/lichen/bin/lichen --version)" = "$(cat lichen/VERSION)"
+    sources:
+      - type: git
+        url: https://github.com/organicmaps/organicmaps.git
+        tag: 2026.09.29-32-android
+        commit: b20d1417eef1e3c63a447ac8658db4307a066024
+        dest: organicmaps
+      - type: dir
+        path: ../..
+        dest: lichen
+        skip:
+          - .git
+          - .flatpak-builder
+          - build-flatpak
+          - organicmaps
+          - build-aarch64
+          - build-x86_64
+          - build-appimage
+          - build-appimage-arm64
+          - out
+          - docs
+          - tests
